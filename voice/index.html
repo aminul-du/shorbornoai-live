@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShorbornoVoiceRoom — Live Agent</title>
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0a0a0e;
+      --surface: #13131b;
+      --text: #f5f5f7;
+      --muted: #9a9aa6;
+      --border: rgba(255, 255, 255, 0.1);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      background-color: var(--bg);
+      background-image:
+        radial-gradient(circle at 50% 40%, rgba(124, 58, 237, 0.16), transparent 58%),
+        repeating-radial-gradient(circle at 50% 40%, transparent 0, transparent 28px, rgba(255,255,255,0.018) 29px, transparent 30px);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2rem 1.25rem;
+    }
+    header {
+      width: 100%;
+      max-width: 760px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .brand { display: flex; align-items: center; gap: 0.6rem; font-weight: 600; }
+    .bars { display: inline-flex; gap: 3px; }
+    .bars span { width: 3px; height: 14px; background: #fff; border-radius: 2px; }
+    .badge {
+      font-size: 0.78rem;
+      color: var(--muted);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 0.35rem 0.75rem;
+      border-radius: 999px;
+    }
+    main {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1.4rem;
+      text-align: center;
+      max-width: 520px;
+      width: 100%;
+    }
+    h1 { font-size: 1.9rem; font-weight: 600; letter-spacing: -0.02em; }
+    .status-text { color: var(--muted); font-size: 0.95rem; min-height: 1.4em; }
+    .orb-stage {
+      width: 240px;
+      height: 240px;
+      display: grid;
+      place-items: center;
+      margin: 0.5rem 0;
+    }
+    #voiceOrb {
+      width: 206px;
+      height: 206px;
+      border-radius: 50%;
+      background:
+        radial-gradient(circle at 32% 28%, rgba(255,255,255,0.3), transparent 42%),
+        conic-gradient(from 210deg at 50% 50%, #4c1d95, #7c3aed, #db2777, #9333ea, #4c1d95);
+      box-shadow: 0 0 65px rgba(139, 92, 246, 0.36), inset 0 0 28px rgba(255,255,255,0.18);
+      transition: transform 0.08s ease-out, box-shadow 0.08s ease-out;
+      position: relative;
+    }
+    #voiceOrb::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      background: repeating-conic-gradient(from 0deg, rgba(255,255,255,0.24) 0deg 1deg, transparent 1deg 15deg);
+      mask-image: radial-gradient(circle, transparent 62%, black 64%, black 69%, transparent 71%);
+      -webkit-mask-image: radial-gradient(circle, transparent 62%, black 64%, black 69%, transparent 71%);
+    }
+    .controls { display: flex; gap: 0.75rem; flex-wrap: wrap; justify-content: center; }
+    button {
+      border: none;
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 0.92rem;
+      padding: 0.78rem 1.55rem;
+      border-radius: 999px;
+      transition: opacity 0.15s ease, transform 0.15s ease;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    #connectBtn { background: #fff; color: #0a0a0e; }
+    #muteBtn { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    #leaveBtn { background: rgba(239, 68, 68, 0.16); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .log-box {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 0.85rem 1rem;
+      text-align: left;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      color: var(--muted);
+      max-height: 120px;
+      overflow-y: auto;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="bars"><span></span><span></span></span><span>ShorbornoVoiceRoom</span></div>
+    <span class="badge" id="connBadge">Standby</span>
+  </header>
+
+  <main>
+    <h1>Talk to Shorborno AI</h1>
+    <p class="status-text" id="statusText">Click Connect to request a room token and start live voice.</p>
+
+    <div class="orb-stage">
+      <div id="voiceOrb"></div>
+    </div>
+
+    <div class="controls">
+      <button id="connectBtn">Connect Voice</button>
+      <button id="muteBtn" disabled>Mute Mic</button>
+      <button id="leaveBtn" disabled>End Session</button>
+    </div>
+
+    <div class="log-box" id="logBox">Ready — isolated showcase endpoint (:19081)</div>
+  </main>
+
+  <footer style="font-size:0.78rem;color:var(--muted);">
+    shorbornoai.live &bull; LiveKit WebRTC &amp; Silero VAD
+  </footer>
+
+  <script>
+    const API_BASE = "https://api.shorbornoai.live";
+    const orb = document.getElementById("voiceOrb");
+    const statusText = document.getElementById("statusText");
+    const connBadge = document.getElementById("connBadge");
+    const logBox = document.getElementById("logBox");
+    const connectBtn = document.getElementById("connectBtn");
+    const muteBtn = document.getElementById("muteBtn");
+    const leaveBtn = document.getElementById("leaveBtn");
+
+    let room = null;
+    let audioCtx = null;
+    let rafId = null;
+    let muted = false;
+
+    function log(msg) {
+      const line = document.createElement("div");
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      logBox.prepend(line);
+    }
+
+    function startOrbMeter(stream) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const src = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 128;
+      src.connect(analyser);
+      const data = new Uint8Array(analyser.frequencyBinCount);
+
+      function tick() {
+        analyser.getByteFrequencyData(data);
+        let sum = 0;
+        for (let i = 0; i < data.length; i++) sum += data[i];
+        const level = sum / data.length / 255;
+        const scale = 1 + level * 0.24;
+        const glow = 65 + Math.round(level * 85);
+        orb.style.transform = `scale(${scale.toFixed(3)})`;
+        orb.style.boxShadow = `0 0 ${glow}px rgba(219, 39, 119, ${(0.36 + level * 0.45).toFixed(2)}), inset 0 0 28px rgba(255,255,255,0.22)`;
+        rafId = requestAnimationFrame(tick);
+      }
+      tick();
+    }
+
+    function stopOrbMeter() {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+      orb.style.transform = "scale(1)";
+    }
+
+    connectBtn.onclick = async () => {
+      connectBtn.disabled = true;
+      connBadge.textContent = "Connecting...";
+      statusText.textContent = "Requesting sovereign session token...";
+      try {
+        const roomName = "shorborno-live-" + Math.random().toString(36).slice(2, 8);
+        const identity = "guest-" + Math.random().toString(36).slice(2, 7);
+        const res = await fetch(`${API_BASE}/v1/token`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ room: roomName, identity })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.token) {
+          throw new Error(data.error || "Token API unavailable");
+        }
+        log(`Token issued for room ${data.room}`);
+
+        if (!window.LivekitClient) {
+          throw new Error("LiveKit SDK not loaded");
+        }
+        room = new window.LivekitClient.Room();
+        room.on(window.LivekitClient.RoomEvent.Disconnected, () => {
+          connBadge.textContent = "Disconnected";
+          statusText.textContent = "Session ended.";
+          connectBtn.disabled = false;
+          muteBtn.disabled = true;
+          leaveBtn.disabled = true;
+          stopOrbMeter();
+        });
+
+        await room.connect(data.ws_url, data.token);
+        await room.localParticipant.setMicrophoneEnabled(true);
+
+        const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        startOrbMeter(micStream);
+
+        connBadge.textContent = "Live";
+        statusText.textContent = "Connected — speak naturally in Bangla or English.";
+        muteBtn.disabled = false;
+        leaveBtn.disabled = false;
+        log(`Connected to ${data.ws_url}`);
+      } catch (err) {
+        log(`Notice: ${err.message}`);
+        statusText.textContent = err.message;
+        connBadge.textContent = "Standby";
+        connectBtn.disabled = false;
+      }
+    };
+
+    muteBtn.onclick = async () => {
+      if (!room) return;
+      muted = !muted;
+      await room.localParticipant.setMicrophoneEnabled(!muted);
+      muteBtn.textContent = muted ? "Unmute Mic" : "Mute Mic";
+      log(muted ? "Microphone muted" : "Microphone active");
+    };
+
+    leaveBtn.onclick = async () => {
+      if (room) {
+        await room.disconnect();
+        room = null;
+      }
+      stopOrbMeter();
+    };
+  </script>
+</body>
+</html>

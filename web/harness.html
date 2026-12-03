@@ -1,0 +1,305 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ShorbornoAI-Live — 7-Graph Multimodal Telemetry Harness</title>
+  <script src="https://cdn.jsdelivr.net/npm/echarts@6.1.0/dist/echarts.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.min.js"></script>
+  <style>
+    :root { --bg: #090d16; --panel: #111827; --text: #f8fafc; --muted: #94a3b8; --border: #1e293b; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 1rem; }
+    .topbar { display: flex; flex-wrap: wrap; gap: 0.75rem; justify-content: space-between; align-items: center; background: var(--panel); border: 1px solid var(--border); padding: 0.85rem 1rem; border-radius: 12px; margin-bottom: 1rem; }
+    .controls { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; }
+    select, button, input { background: #0b1020; color: var(--text); border: 1px solid #334155; border-radius: 8px; padding: 0.45rem 0.75rem; font-size: 0.85rem; }
+    button { cursor: pointer; font-weight: 600; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1rem; }
+    .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 0.85rem; display: flex; flex-direction: column; gap: 0.5rem; }
+    .chart-box { width: 100%; height: 300px; position: relative; }
+    .voice-bar { margin-top: 1rem; display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; background: var(--panel); border: 1px solid var(--border); padding: 0.75rem 1rem; border-radius: 12px; }
+    .status-pill { font-size: 0.8rem; color: #a5f3fc; }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div>
+      <strong id="appTitle">ShorbornoAI-Live Telemetry Harness</strong>
+      <div class="status-pill" id="activeState">Epoch: E-104 | Boundary: all | Model: v1 Mini (~0.62s)</div>
+    </div>
+    <div class="controls">
+      <select id="epochSelect" aria-label="Epoch selector">
+        <option value="101">E-101</option>
+        <option value="102">E-102</option>
+        <option value="103">E-103</option>
+        <option value="104" selected>E-104</option>
+      </select>
+      <select id="boundarySelect" aria-label="Trust boundary filter">
+        <option value="all" selected>All Boundaries</option>
+        <option value="public_unverified">Public / Unverified</option>
+        <option value="authenticated_telemetry">Authenticated Telemetry</option>
+        <option value="restricted_core_state">Restricted Core State</option>
+      </select>
+      <button id="paletteToggle" type="button">Palette: Vibrant Semantic</button>
+      <button id="langToggle" type="button">Labels: Bilingual (EN + bn-BD)</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="chart-box" id="chartForce"></div></div>
+    <div class="card"><div class="chart-box" id="chart3d"></div></div>
+    <div class="card"><div class="chart-box" id="chartSankey"></div></div>
+    <div class="card"><div class="chart-box" id="chartHeatmap"></div></div>
+    <div class="card"><div class="chart-box" id="chartArea"></div></div>
+    <div class="card"><div class="chart-box" id="chartRadar"></div></div>
+    <div class="card"><div class="chart-box" id="chartTreemap"></div></div>
+  </div>
+
+  <div class="voice-bar">
+    <input id="voiceCmdInput" type="text" style="flex:1;min-width:220px;" placeholder="Voice command: e.g. 'boundary restricted', 'epoch 102', 'focus gemini_live', 'summary'" />
+    <button id="runVoiceCmd" type="button">Run Voice Command</button>
+    <span class="status-pill" id="voiceReadout">Ready (EN / bn-BD)</span>
+  </div>
+
+  <script>
+    const PALETTES = {
+      semantic: {
+        public_unverified: "#f59e0b",
+        authenticated_telemetry: "#06b6d4",
+        restricted_core_state: "#f43f5e",
+        link: "#8b5cf6"
+      },
+      colorblind_safe: {
+        public_unverified: "#e69f00",
+        authenticated_telemetry: "#56b4e9",
+        restricted_core_state: "#d55e00",
+        link: "#0072b2"
+      }
+    };
+
+    const LABELS = {
+      ais_ingest: { en: "AIS Ingest", bn: "এআইএস ইনজেস্ট" },
+      voice_edge: { en: "Eleven Realtime", bn: "ইলেভেন রিয়েলটাইম" },
+      trust_gate: { en: "Trust Gate", bn: "ট্রাস্ট গেট" },
+      gemini_live: { en: "Gemini Live", bn: "জেমিনি লাইভ" },
+      core_state: { en: "Core State", bn: "কোর অবস্থা" }
+    };
+
+    const BASE_NODES = [
+      { id: "ais_ingest", boundary: "public_unverified", compute: 150, pos: [-2.2, 1.1, 0.4] },
+      { id: "voice_edge", boundary: "public_unverified", compute: 215, pos: [-1.8, -1.2, -0.3] },
+      { id: "trust_gate", boundary: "authenticated_telemetry", compute: 190, pos: [0.0, 0.1, 0.8] },
+      { id: "gemini_live", boundary: "authenticated_telemetry", compute: 325, pos: [1.5, 1.0, 1.2] },
+      { id: "core_state", boundary: "restricted_core_state", compute: 265, pos: [2.5, -0.7, 1.6] }
+    ];
+
+    let state = {
+      epoch: 104,
+      boundary: "all",
+      selectedNode: null,
+      paletteKey: "semantic",
+      bilingual: true
+    };
+
+    const charts = {
+      force: echarts.init(document.getElementById("chartForce")),
+      sankey: echarts.init(document.getElementById("chartSankey")),
+      heatmap: echarts.init(document.getElementById("chartHeatmap")),
+      area: echarts.init(document.getElementById("chartArea")),
+      radar: echarts.init(document.getElementById("chartRadar")),
+      treemap: echarts.init(document.getElementById("chartTreemap"))
+    };
+
+    const threeContainer = document.getElementById("chart3d");
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#0b1020");
+    const camera = new THREE.PerspectiveCamera(50, threeContainer.clientWidth / threeContainer.clientHeight, 0.1, 100);
+    camera.position.set(0, 0, 6.5);
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(threeContainer.clientWidth, threeContainer.clientHeight);
+    threeContainer.appendChild(renderer.domElement);
+    scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+    const meshGroup = new THREE.Group();
+    scene.add(meshGroup);
+
+    function lbl(id) {
+      const item = LABELS[id] || { en: id, bn: id };
+      return state.bilingual ? `${item.en} (${item.bn})` : item.en;
+    }
+
+    function updateThreeTopology(visibleNodes, pal) {
+      while (meshGroup.children.length > 0) meshGroup.remove(meshGroup.children[0]);
+      visibleNodes.forEach((n) => {
+        const geo = new THREE.SphereGeometry(n.id === state.selectedNode ? 0.36 : 0.25, 24, 24);
+        const mat = new THREE.MeshStandardMaterial({ color: pal[n.boundary] });
+        const sphere = new THREE.Mesh(geo, mat);
+        sphere.position.set(n.pos[0], n.pos[1], n.pos[2]);
+        meshGroup.add(sphere);
+      });
+      renderer.render(scene, camera);
+    }
+
+    function renderAll() {
+      const pal = PALETTES[state.paletteKey];
+      const delta = ((state.epoch - 100) * 7);
+      const visibleNodes = BASE_NODES.filter((n) => state.boundary === "all" || n.boundary === state.boundary);
+
+      charts.force.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "1. Force Graph | ফোর্স গ্রাফ" : "1. Force Graph", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: { trigger: "item" },
+        legend: { bottom: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } },
+        series: [{
+          type: "graph",
+          layout: "force",
+          roam: true,
+          label: { show: true, color: "#f8fafc", formatter: (p) => lbl(p.data.id) },
+          force: { repulsion: 180, edgeLength: 90 },
+          data: visibleNodes.map((n) => ({
+            id: n.id,
+            name: lbl(n.id),
+            symbolSize: n.id === state.selectedNode ? 38 : 28,
+            itemStyle: { color: pal[n.boundary] }
+          })),
+          links: [
+            { source: lbl("ais_ingest"), target: lbl("trust_gate"), value: 42 + delta, lineStyle: { color: pal.link } },
+            { source: lbl("voice_edge"), target: lbl("trust_gate"), value: 31 + delta, lineStyle: { color: pal.link } },
+            { source: lbl("trust_gate"), target: lbl("gemini_live"), value: 54 + delta, lineStyle: { color: pal.link } },
+            { source: lbl("gemini_live"), target: lbl("core_state"), value: 19 + delta, lineStyle: { color: pal.link } }
+          ]
+        }]
+      });
+
+      updateThreeTopology(visibleNodes, pal);
+
+      charts.sankey.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "3. Sankey Flow | স্যাঙ্কি ফ্লো" : "3. Sankey Flow", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: { trigger: "item" },
+        series: [{
+          type: "sankey",
+          data: visibleNodes.map((n) => ({ name: lbl(n.id), itemStyle: { color: pal[n.boundary] } })),
+          links: [
+            { source: lbl("ais_ingest"), target: lbl("trust_gate"), value: 40 + delta },
+            { source: lbl("voice_edge"), target: lbl("trust_gate"), value: 30 + delta },
+            { source: lbl("trust_gate"), target: lbl("gemini_live"), value: 50 + delta },
+            { source: lbl("gemini_live"), target: lbl("core_state"), value: 20 + delta }
+          ],
+          lineStyle: { color: "gradient", curveness: 0.45 }
+        }]
+      });
+
+      const heatData = [];
+      for (let r = 0; r < 4; r++) {
+        for (let c = 0; c < 4; c++) {
+          heatData.push([c, r, Number((0.15 + ((r + c + state.epoch) % 7) * 0.1).toFixed(2))]);
+        }
+      }
+      charts.heatmap.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "4. Risk Heatmap | ঝুঁকি হিটম্যাপ" : "4. Risk Heatmap", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: { position: "top" },
+        xAxis: { type: "category", data: ["AIS", "Mini", "Max", "Guard"], axisLabel: { color: "#cbd5e1" } },
+        yAxis: { type: "category", data: ["E-101", "E-102", "E-103", `E-${state.epoch}`], axisLabel: { color: "#cbd5e1" } },
+        visualMap: { min: 0.1, max: 0.8, calculable: true, textStyle: { color: "#cbd5e1" } },
+        series: [{ type: "heatmap", data: heatData }]
+      });
+
+      charts.area.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "5. Stacked Telemetry | স্ট্যাকড এরিয়া" : "5. Stacked Telemetry", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: { trigger: "axis" },
+        legend: { bottom: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } },
+        xAxis: { type: "category", data: ["T-3", "T-2", "T-1", `E-${state.epoch}`], axisLabel: { color: "#cbd5e1" } },
+        yAxis: { type: "value", axisLabel: { color: "#cbd5e1" } },
+        series: [
+          { name: lbl("ais_ingest"), type: "line", stack: "total", areaStyle: {}, data: [120, 145, 160, 150 + delta], itemStyle: { color: pal.public_unverified } },
+          { name: lbl("gemini_live"), type: "line", stack: "total", areaStyle: {}, data: [240, 270, 295, 325 + delta], itemStyle: { color: pal.authenticated_telemetry } },
+          { name: lbl("core_state"), type: "line", stack: "total", areaStyle: {}, data: [190, 210, 230, 265 + delta], itemStyle: { color: pal.restricted_core_state } }
+        ]
+      });
+
+      charts.radar.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "6. Readiness Radar | রেডিনেস রাডার" : "6. Readiness Radar", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: {},
+        legend: { bottom: 0, textStyle: { color: "#cbd5e1", fontSize: 11 } },
+        radar: {
+          indicator: [
+            { name: "Latency", max: 100 },
+            { name: "Trust Gate", max: 100 },
+            { name: "Redaction", max: 100 },
+            { name: "Grounding", max: 100 },
+            { name: "Barge-In", max: 100 }
+          ]
+        },
+        series: [{
+          type: "radar",
+          data: [
+            { value: [96, 99, 98, 100, 96], name: "v1 Max (~0.57s)", areaStyle: { opacity: 0.25 }, itemStyle: { color: pal.authenticated_telemetry } },
+            { value: [98, 93, 97, 99, 98], name: "v1 Mini (~0.62s)", areaStyle: { opacity: 0.2 }, itemStyle: { color: pal.public_unverified } }
+          ]
+        }]
+      });
+
+      charts.treemap.setOption({
+        backgroundColor: "#0b1020",
+        title: { text: state.bilingual ? "7. Compute Treemap | কম্পিউট ট্রিম্যাপ" : "7. Compute Treemap", textStyle: { color: "#f8fafc", fontSize: 13 } },
+        tooltip: {},
+        series: [{
+          type: "treemap",
+          data: visibleNodes.map((n) => ({
+            name: lbl(n.id),
+            value: n.compute + delta,
+            itemStyle: { color: pal[n.boundary] }
+          }))
+        }]
+      });
+
+      document.getElementById("activeState").textContent =
+        `Epoch: E-${state.epoch} | Boundary: ${state.boundary} | Selected: ${state.selectedNode || "none"}`;
+    }
+
+    function executeVoiceCommand(raw) {
+      const cmd = raw.toLowerCase().trim();
+      const epochMatch = cmd.match(/epoch\s*(\d+)/);
+      if (epochMatch) {
+        state.epoch = Number(epochMatch[1]);
+        document.getElementById("epochSelect").value = String(state.epoch);
+      }
+      if (cmd.includes("restricted")) state.boundary = "restricted_core_state";
+      else if (cmd.includes("authenticated")) state.boundary = "authenticated_telemetry";
+      else if (cmd.includes("public")) state.boundary = "public_unverified";
+      else if (cmd.includes("all boundary") || cmd.includes("reset")) state.boundary = "all";
+      document.getElementById("boundarySelect").value = state.boundary;
+
+      for (const n of BASE_NODES) {
+        if (cmd.includes(n.id) || cmd.includes(n.id.replace("_", " "))) {
+          state.selectedNode = n.id;
+        }
+      }
+      renderAll();
+      document.getElementById("voiceReadout").textContent =
+        `E-${state.epoch} (${state.boundary}) | ইপোক E-${state.epoch} আপডেট হয়েছে`;
+    }
+
+    document.getElementById("epochSelect").onchange = (e) => { state.epoch = Number(e.target.value); renderAll(); };
+    document.getElementById("boundarySelect").onchange = (e) => { state.boundary = e.target.value; renderAll(); };
+    document.getElementById("paletteToggle").onclick = (e) => {
+      state.paletteKey = state.paletteKey === "semantic" ? "colorblind_safe" : "semantic";
+      e.target.textContent = `Palette: ${state.paletteKey === "semantic" ? "Vibrant Semantic" : "Colorblind-Safe"}`;
+      renderAll();
+    };
+    document.getElementById("langToggle").onclick = (e) => {
+      state.bilingual = !state.bilingual;
+      e.target.textContent = `Labels: ${state.bilingual ? "Bilingual (EN + bn-BD)" : "English Only"}`;
+      renderAll();
+    };
+    document.getElementById("runVoiceCmd").onclick = () => executeVoiceCommand(document.getElementById("voiceCmdInput").value);
+    window.addEventListener("resize", () => Object.values(charts).forEach((c) => c.resize()));
+
+    renderAll();
+  </script>
+</body>
+</html>

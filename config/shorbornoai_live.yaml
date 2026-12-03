@@ -1,0 +1,87 @@
+platform:
+  name: "ShorbornoAI-Live"
+  node_id: "MCORE-FDR-AIS-001"
+  network_policy: "#MCORE-NET-001"
+  loopback_ports:
+    web_ui: 19080
+    voice_room: 19081
+    token_control_api: 19082
+  repository:
+    remote_url: "https://github.com/aminul-du/shorbornoai-live.git"
+    workspace_dir: "/opt/workspace/shorbornoai-live"
+
+voice_engine:
+  provider: "elevenlabs_realtime"
+  models:
+    mini:
+      id: "eleven-realtime-v1-mini"
+      target_start_latency_s: 0.62
+      use_for: ["fast_turn", "status_readout", "graph_filter", "node_focus"]
+    max:
+      id: "eleven-realtime-v1-max"
+      target_start_latency_s: 0.57
+      use_for: ["multi_step_reasoning", "trust_audit", "anomaly_diagnosis", "state_mutation"]
+  audio:
+    barge_in_enabled: true
+    noise_suppression: "high"
+    supported_locales: ["en", "bn-BD"]
+    default_locale: "en"
+  redaction:
+    enabled: true
+    redact_patterns: ["email", "phone_bd", "imo_mmsi_id", "api_token", "ip_address"]
+
+gemini_live:
+  model: "gemini-2.5-flash-live"
+  instruction_order: ["persona", "conversational_rules", "guardrails"]
+  one_time_setup_separated: true
+  max_parallel_tools: 1
+  require_confirmation_for_mutations: true
+
+trust_boundaries:
+  levels:
+    - id: "public_unverified"
+      label_en: "Public / Unverified"
+      label_bn: "পাবলিক / অযাচাইকৃত"
+      rank: 1
+    - id: "authenticated_telemetry"
+      label_en: "Authenticated Telemetry"
+      label_bn: "প্রমাণিত টেলিমেট্রি"
+      rank: 2
+    - id: "restricted_core_state"
+      label_en: "Restricted Core State"
+      label_bn: "সংরক্ষিত কোর অবস্থা"
+      rank: 3
+  role_access:
+    guest: ["public_unverified"]
+    operator: ["public_unverified", "authenticated_telemetry"]
+    admin_core: ["public_unverified", "authenticated_telemetry", "restricted_core_state"]
+
+visualization:
+  echarts_version: "6.1.0"
+  dash_version: "4.2"
+  networkx_version: "3.7"
+  graph_families:
+    - "force_directed"
+    - "topology_3d"
+    - "sankey"
+    - "heatmap"
+    - "stacked_area"
+    - "radar"
+    - "treemap"
+  palettes:
+    semantic:
+      name: "Vibrant High-Contrast Semantic"
+      name_bn: "উজ্জ্বল উচ্চ-কনট্রাস্ট সিমান্টিক"
+      public_unverified: "#f59e0b"
+      authenticated_telemetry: "#06b6d4"
+      restricted_core_state: "#f43f5e"
+      accent_primary: "#8b5cf6"
+      accent_secondary: "#10b981"
+    colorblind_safe:
+      name: "Colorblind-Safe (Okabe-Ito Inspired)"
+      name_bn: "কালারব্লাইন্ড-নিরাপদ প্যালেট"
+      public_unverified: "#e69f00"
+      authenticated_telemetry: "#56b4e9"
+      restricted_core_state: "#d55e00"
+      accent_primary: "#0072b2"
+      accent_secondary: "#009e73"
